@@ -1,6 +1,6 @@
 # Builds the WordPress image and deploys it to the Hostinger VPS after a merge to main.
 #
-# 1. build-image: builds wordpress/Dockerfile (the theme, plugins and uploads on top of the
+# 1. build-image: builds deploy/Dockerfile (the theme, plugins and uploads on top of the
 #    official WordPress image) and pushes it to GHCR, tagged with the commit SHA.
 # 2. deploy: calls the official hostinger/deploy-on-vps action. It sends Hostinger the link
 #    to deploy/docker-compose.yml at this commit, plus the environment variables below.
@@ -63,7 +63,7 @@ jobs:
         uses: docker/build-push-action@v7
         with:
           context: wordpress
-          file: wordpress/Dockerfile
+          file: deploy/Dockerfile
           push: true
           tags: |
             ghcr.io/${{ github.repository }}-wordpress:${{ github.sha }}

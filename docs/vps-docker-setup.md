@@ -6,7 +6,7 @@ image and asks Hostinger to deploy it, using Hostinger's official action
 
 ## How a deploy works
 
-1. **build-image** (GitHub Actions): builds `wordpress/Dockerfile`. The image is the official
+1. **build-image** (GitHub Actions): builds `deploy/Dockerfile`, using `wordpress/` as the build context. The image is the official
    WordPress 6 image with the theme, plugins and uploads from `wordpress/wp-content` added. It is
    pushed to `ghcr.io/kingkong0905/tnt-private-boxing-wordpress`, tagged with the commit SHA and
    `latest`.
