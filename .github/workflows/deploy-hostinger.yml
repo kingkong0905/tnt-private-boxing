@@ -1,46 +1,28 @@
-# Deploys the site to the Hostinger server after a merge to main.
+# Builds the WordPress image and deploys it to the Hostinger VPS after a merge to main.
 #
-# The server already has a git clone of this repository (created by setup-ubuntu.sh).
-# The theme and uploads are served from that clone through the wp-content symlink, so
-# the deploy only has to run `git pull --ff-only` on the server. The database and
-# WordPress core are not touched.
+# 1. build-image: builds wordpress/Dockerfile (the theme, plugins and uploads on top of the
+#    official WordPress image) and pushes it to GHCR, tagged with the commit SHA.
+# 2. deploy: calls the official hostinger/deploy-on-vps action. It sends Hostinger the link
+#    to deploy/docker-compose.yml at this commit, plus the environment variables below.
+#    Hostinger then runs that compose file on the VPS.
 #
-# One-time setup (two different keys are involved, do not mix them up):
+# The action only confirms that Hostinger accepted the request. The containers start afterwards.
 #
-#   1. Make a key pair for GitHub Actions to log in to the server:
-#        ssh-keygen -t ed25519 -f ~/.ssh/hostinger_deploy -N "" -C "github-actions-deploy"
-#      Add the PUBLIC key (~/.ssh/hostinger_deploy.pub) to ~/.ssh/authorized_keys of
-#      HOSTINGER_USER on the server.
+# One-time setup (see docs/vps-docker-setup.md for the full guide):
+#   Secrets (Settings > Secrets and variables > Actions):
+#     HOSTINGER_API_KEY     API key from hPanel, under API
+#     DB_PASSWORD           database password for WordPress (openssl rand -hex 16)
+#     DB_ROOT_PASSWORD      MariaDB root password (openssl rand -hex 16)
+#   Variables:
+#     HOSTINGER_VM_ID       VPS ID, for example 123456 for srv123456.hstgr.cloud
 #
-#   2. Record the server's host key, then check it against the server before you trust it:
-#        ssh-keyscan -p <port> <host> > hostinger_known_hosts
-#        ssh-keygen -lf hostinger_known_hosts
-#      On the server, `sudo ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` should print
-#      the same fingerprint.
-#
-#   3. In GitHub, go to Settings > Secrets and variables > Actions and add:
-#        Secrets:
-#          HOSTINGER_SSH_PRIVATE_KEY   contents of ~/.ssh/hostinger_deploy
-#          HOSTINGER_KNOWN_HOSTS       contents of hostinger_known_hosts
-#        Variables:
-#          HOSTINGER_HOST              server IP address or hostname
-#          HOSTINGER_USER              SSH user, for example root
-#          HOSTINGER_SSH_PORT          optional, default 22
-#          HOSTINGER_DEPLOY_PATH       optional, default tnt-private-boxing (the checkout,
-#                                      relative to the SSH user's home folder)
-#          SITE_URL                    optional, e.g. https://tntprivateboxing.com.
-#                                      When set, the workflow checks that it returns HTTP 200.
-#
-#   4. On the server, `git pull` must work from the checkout without a password. The
-#      repository is private, so use the read-only deploy key or the GitHub CLI login
-#      described in README.md (Ubuntu server path). This is a separate key from step 1.
+# Open points to confirm with Hostinger before the first run:
+#   - Hostinger must be able to read deploy/docker-compose.yml from this private repository.
+#   - Hostinger must be able to pull the image from GHCR. A new package is private by default.
+#     Either make the package public, or give Hostinger registry credentials.
 
 name: Deploy to Hostinger
 
-# Runs automatically on every push to main (a merged PR). To deploy by hand, open the
-# Actions tab, choose "Deploy to Hostinger", click "Run workflow", and select the main
-# branch. The button only appears after this file is on main. The server always pulls
-# main, so the job refuses to run from any other branch.
 on:
   push:
     branches: [main]
@@ -55,76 +37,72 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  deploy:
-    name: Deploy to Hostinger
+  build-image:
+    name: Build and push the WordPress image
     # A manual run from a feature branch would still deploy main, so block it.
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    environment: production
-    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
     steps:
-      - name: Install the deploy key
-        env:
-          SSH_KEY: ${{ secrets.HOSTINGER_SSH_PRIVATE_KEY }}
-          KNOWN_HOSTS: ${{ secrets.HOSTINGER_KNOWN_HOSTS }}
-        run: |
-          mkdir -p ~/.ssh
-          chmod 700 ~/.ssh
-          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
-          chmod 600 ~/.ssh/deploy_key
-          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
-          chmod 600 ~/.ssh/known_hosts
+      - name: Check out the code
+        uses: actions/checkout@v7
 
-      - name: Pull the new code on the server
-        env:
-          SSH_HOST: ${{ vars.HOSTINGER_HOST }}
-          SSH_USER: ${{ vars.HOSTINGER_USER }}
-          SSH_PORT: ${{ vars.HOSTINGER_SSH_PORT || '22' }}
-          DEPLOY_PATH: ${{ vars.HOSTINGER_DEPLOY_PATH || 'tnt-private-boxing' }}
-        run: |
-          ssh -i ~/.ssh/deploy_key -p "$SSH_PORT" \
-            -o BatchMode=yes -o ConnectTimeout=20 -o StrictHostKeyChecking=yes \
-            "$SSH_USER@$SSH_HOST" bash -s -- "$DEPLOY_PATH" <<'REMOTE'
-          set -euo pipefail
-          cd "$1"
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
 
-          branch="$(git rev-parse --abbrev-ref HEAD)"
-          if [ "$branch" != "main" ]; then
-            echo "The server checkout is on '$branch', not 'main'. Run: git checkout main"
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push the image
+        uses: docker/build-push-action@v7
+        with:
+          context: wordpress
+          file: wordpress/Dockerfile
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository }}-wordpress:${{ github.sha }}
+            ghcr.io/${{ github.repository }}-wordpress:latest
+
+  deploy:
+    name: Deploy to Hostinger
+    needs: build-image
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 20
+    steps:
+      - name: Check the deploy settings
+        env:
+          API_KEY: ${{ secrets.HOSTINGER_API_KEY }}
+          VM_ID: ${{ vars.HOSTINGER_VM_ID }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+          DB_ROOT_PASSWORD: ${{ secrets.DB_ROOT_PASSWORD }}
+        run: |
+          missing=""
+          [ -n "$API_KEY" ] || missing="$missing HOSTINGER_API_KEY (secret)"
+          [ -n "$VM_ID" ] || missing="$missing HOSTINGER_VM_ID (variable)"
+          [ -n "$DB_PASSWORD" ] || missing="$missing DB_PASSWORD (secret)"
+          [ -n "$DB_ROOT_PASSWORD" ] || missing="$missing DB_ROOT_PASSWORD (secret)"
+          if [ -n "$missing" ]; then
+            echo "::error::Not set:$missing. See the setup notes at the top of .github/workflows/deploy-hostinger.yml"
             exit 1
           fi
 
-          before="$(git rev-parse --short HEAD)"
-          git fetch origin main
-          git merge --ff-only origin/main
-          echo "Server checkout updated: $before -> $(git rev-parse --short HEAD)"
+      - name: Ask Hostinger to deploy the new image
+        uses: hostinger/deploy-on-vps@v2
+        with:
+          api-key: ${{ secrets.HOSTINGER_API_KEY }}
+          virtual-machine: ${{ vars.HOSTINGER_VM_ID }}
+          project-name: tnt-private-boxing
+          docker-compose-path: deploy/docker-compose.yml
+          environment-variables: |
+            DB_PASSWORD=${{ secrets.DB_PASSWORD }}
+            DB_ROOT_PASSWORD=${{ secrets.DB_ROOT_PASSWORD }}
+            WP_IMAGE_TAG=${{ github.sha }}
 
-          # Files written by root are owned by root. Give uploads back to the web server
-          # user, as setup-web-ubuntu.sh does, so WordPress and Elementor can still write there.
-          if [ -d wordpress/wp-content/uploads ]; then
-            if [ "$(id -u)" -eq 0 ]; then
-              chown -R www-data:www-data wordpress/wp-content/uploads
-            elif sudo -n true 2>/dev/null; then
-              sudo -n chown -R www-data:www-data wordpress/wp-content/uploads
-            else
-              echo "::warning::Skipped the uploads ownership fix: the SSH user is not root and has no passwordless sudo."
-            fi
-          fi
-          REMOTE
-
-      - name: Check that the site responds
-        env:
-          SITE_URL: ${{ vars.SITE_URL }}
-        run: |
-          if [ -z "$SITE_URL" ]; then
-            echo "SITE_URL is not set, skipping the site check."
-            exit 0
-          fi
-          code="$(curl --silent --location --retry 3 --retry-delay 5 \
-            --output /dev/null --write-out '%{http_code}' "$SITE_URL")"
-          echo "$SITE_URL returned HTTP $code"
-          [ "$code" = "200" ]
-
-      - name: Remove the deploy key
-        if: always()
-        run: rm -f ~/.ssh/deploy_key ~/.ssh/known_hosts

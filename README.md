@@ -102,6 +102,7 @@ Pick one path:
 
 - **[A. Ubuntu server](#a-ubuntu-server)**: the live site, served for `tntprivateboxing.com`.
 - **[B. Local with Docker](#b-local-with-docker)**: the site on your own computer at `http://localhost:8080`.
+- **[C. Hostinger VPS with Docker](docs/vps-docker-setup.md)**: the live site as Docker containers on a Hostinger VPS, deployed from GitHub Actions on every merge to `main`.
 
 ### A. Ubuntu server
 

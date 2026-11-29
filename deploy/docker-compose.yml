@@ -1,0 +1,35 @@
+# Deployed to the Hostinger VPS by .github/workflows/deploy-hostinger.yml, through the
+# hostinger/deploy-on-vps action. The action sends Hostinger this file, not the repository,
+# so the theme comes from the WordPress image and the secrets come from the workflow's
+# environment-variables input. Local development uses wordpress/docker-compose.yml instead.
+services:
+  db:
+    image: mariadb:11
+    restart: unless-stopped
+    environment:
+      MARIADB_DATABASE: wordpress
+      MARIADB_USER: wordpress
+      MARIADB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is not set}
+      MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?DB_ROOT_PASSWORD is not set}
+    volumes:
+      - db_data:/var/lib/mysql
+
+  wordpress:
+    image: ghcr.io/kingkong0905/tnt-private-boxing-wordpress:${WP_IMAGE_TAG:?WP_IMAGE_TAG is not set}
+    restart: unless-stopped
+    depends_on:
+      - db
+    ports:
+      - "80:80"
+    environment:
+      WORDPRESS_DB_HOST: db
+      WORDPRESS_DB_USER: wordpress
+      WORDPRESS_DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is not set}
+      WORDPRESS_DB_NAME: wordpress
+    volumes:
+      # Uploads live in a named volume so they survive new image builds.
+      - uploads:/var/www/html/wp-content/uploads
+
+volumes:
+  db_data:
+  uploads:
