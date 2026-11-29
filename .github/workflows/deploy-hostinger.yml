@@ -80,13 +80,13 @@ jobs:
       - name: Check the deploy settings
         env:
           API_KEY: ${{ secrets.HOSTINGER_API_KEY }}
-          VM_ID: ${{ vars.HOSTINGER_VM_ID }}
+          VM_ID: ${{ secrets.HOSTINGER_VM_ID }}
           DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
           DB_ROOT_PASSWORD: ${{ secrets.DB_ROOT_PASSWORD }}
         run: |
           missing=""
           [ -n "$API_KEY" ] || missing="$missing HOSTINGER_API_KEY (secret)"
-          [ -n "$VM_ID" ] || missing="$missing HOSTINGER_VM_ID (variable)"
+          [ -n "$VM_ID" ] || missing="$missing HOSTINGER_VM_ID (secret)"
           [ -n "$DB_PASSWORD" ] || missing="$missing DB_PASSWORD (secret)"
           [ -n "$DB_ROOT_PASSWORD" ] || missing="$missing DB_ROOT_PASSWORD (secret)"
           if [ -n "$missing" ]; then
@@ -98,11 +98,10 @@ jobs:
         uses: hostinger/deploy-on-vps@v2
         with:
           api-key: ${{ secrets.HOSTINGER_API_KEY }}
-          virtual-machine: ${{ vars.HOSTINGER_VM_ID }}
+          virtual-machine: ${{ secrets.HOSTINGER_VM_ID }}
           project-name: tnt-private-boxing
           docker-compose-path: deploy/docker-compose.yml
           environment-variables: |
             DB_PASSWORD=${{ secrets.DB_PASSWORD }}
             DB_ROOT_PASSWORD=${{ secrets.DB_ROOT_PASSWORD }}
             WP_IMAGE_TAG=${{ github.sha }}
-
