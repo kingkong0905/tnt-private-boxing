@@ -1,0 +1,4 @@
+# Local-only copies in wordpress/. They are not used by GitHub Actions or Hostinger,
+# which use deploy/docker-compose.yml and deploy/Dockerfile.
+/wordpress/docker-compose.yml
+/wordpress/Dockerfile
